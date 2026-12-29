@@ -22,14 +22,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ChildCare
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NightlightRound
 import androidx.compose.material.icons.rounded.PhonelinkSetup
 import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
@@ -72,14 +75,13 @@ fun HomeScreen(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 20.dp)
     ) {
-        // Brand Header
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(50.dp)
+                    .size(52.dp)
                     .clip(CircleShape)
                     .background(
                         Brush.linearGradient(listOf(Color(0xFF1E3A5F), Color(0xFF0F203D)))
@@ -90,25 +92,40 @@ fun HomeScreen(
                     imageVector = Icons.Rounded.NightlightRound,
                     contentDescription = null,
                     tint = MoonbeamAmber,
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.size(30.dp)
                 )
             }
             Column {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Baby Monitor",
+                        color = TextPrimary,
+                        fontSize = 25.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = SereneEmerald.copy(alpha = 0.2f),
+                        border = BorderStroke(1.dp, SereneEmerald.copy(alpha = 0.6f))
+                    ) {
+                        Text(
+                            "PRO",
+                            color = SereneEmerald,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
                 Text(
-                    text = "Baby Monitor",
-                    color = TextPrimary,
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Text(
-                    text = "Private Wi-Fi Night Vision & Smart Alerts",
+                    text = "3DNR Night Vision • Eco Overnight • Smart Cry AI",
                     color = TextSecondary,
-                    fontSize = 13.sp
+                    fontSize = 12.5.sp
                 )
             }
         }
 
-        Spacer(Modifier.height(26.dp))
+        Spacer(Modifier.height(24.dp))
 
         Text(
             text = "CHOOSE DEVICE ROLE",
@@ -120,10 +137,9 @@ fun HomeScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        // Baby Unit Card
         RoleCard(
             title = "Baby Unit",
-            subtitle = "Place this Android device near the crib to stream Night Vision video, live audio, cry & motion alerts, and soothing lullabies.",
+            subtitle = "Turn this Android device into a smart low-power nursery camera with 3DNR Starlight & IR Night Vision, cry classification, auto-soothe lullabies, and zero-viewer battery saver.",
             badge = "CAMERA + MIC + WEB SERVER",
             icon = Icons.Rounded.Videocam,
             accentColor = MoonbeamAmber,
@@ -132,20 +148,19 @@ fun HomeScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // Parent Unit Card
         RoleCard(
             title = "Parent Unit",
-            subtitle = "Watch & listen from another room with auto-discovery, QR pairing, push-to-talk, remote night vision, lullaby control, and snapshots.",
-            badge = "VIEWER + TALK-BACK + ALERTS",
+            subtitle = "Monitor from any room with VOX smart audio, push-to-talk, 60s activity sparkline, sleep analytics, feeding/diaper care log, remote night vision, and auto-snapshots.",
+            badge = "VIEWER + VOX + CARE LOG",
             icon = Icons.Rounded.PhonelinkSetup,
             accentColor = SkyTeal,
             onClick = onSelectParentUnit
         )
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(22.dp))
 
         Text(
-            text = "INCLUDED CAPABILITIES",
+            text = "PRO CAPABILITIES",
             color = TextSecondary,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
@@ -158,15 +173,18 @@ fun HomeScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FeatureChip(Icons.Rounded.Bedtime, "Auto IR & Green Night Vision", SereneEmerald)
-            FeatureChip(Icons.Rounded.GraphicEq, "Two-Way Talk-Back Audio", SkyTeal)
-            FeatureChip(Icons.Rounded.Sensors, "Cry & Motion Detection", MoonbeamAmber)
-            FeatureChip(Icons.Rounded.MusicNote, "6 Lullabies & White Noise", MoonbeamAmber)
-            FeatureChip(Icons.Rounded.Wifi, "Built-In Browser Viewer", SkyTeal)
-            FeatureChip(Icons.Rounded.Lock, "100% Local Wi-Fi + PIN", SereneEmerald)
+            FeatureChip(Icons.Rounded.Bedtime, "IR, Starlight & Green 3DNR", SereneEmerald)
+            FeatureChip(Icons.Rounded.BatterySaver, "Overnight Eco & Thermal Guard", SereneEmerald)
+            FeatureChip(Icons.Rounded.GraphicEq, "VOX Smart & Talk-Back", SkyTeal)
+            FeatureChip(Icons.Rounded.Sensors, "Cry Classifier & Motion AI", MoonbeamAmber)
+            FeatureChip(Icons.Rounded.MusicNote, "Auto-Soothe & 6 Lullabies", MoonbeamAmber)
+            FeatureChip(Icons.Rounded.ChildCare, "Sleep Analytics & Care Log", SkyTeal)
+            FeatureChip(Icons.Rounded.Thermostat, "Room Temp °C/°F Alerts", MoonbeamAmber)
+            FeatureChip(Icons.Rounded.Wifi, "Browser Video + Audio", SkyTeal)
+            FeatureChip(Icons.Rounded.Lock, "100% Private Local Wi-Fi", SereneEmerald)
         }
 
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(20.dp))
 
         Surface(
             shape = RoundedCornerShape(16.dp),
@@ -176,14 +194,14 @@ fun HomeScreen(
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
                 Text(
-                    "Quick Setup Tip",
-                    color = SkyTeal,
+                    "Overnight Battery Tip",
+                    color = SereneEmerald,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Connect both devices to the same home Wi-Fi. Start Baby Unit first, then tap Parent Unit to auto-discover or scan its QR code — or open the Baby Unit's Web URL in any browser.",
+                    "Tap Dim on the Baby Unit and choose Eco Overnight or VOX Smart on the Parent Unit for cool, all-night monitoring with minimal battery drain. When no viewer is watching, the Baby Unit automatically drops to <1ms sensor-only mode.",
                     color = TextSecondary,
                     fontSize = 12.sp,
                     lineHeight = 18.sp
@@ -275,7 +293,7 @@ private fun FeatureChip(icon: ImageVector, text: String, tint: Color) {
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
-            Text(text, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text(text, color = TextPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
         }
     }
 }

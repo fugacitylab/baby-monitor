@@ -13,6 +13,7 @@ data class DeviceTelemetry(
     val batteryPercent: Int,
     val isCharging: Boolean,
     val temperatureCelsius: Float,
+    val batteryTempCelsius: Float,
     val isAmbientSensor: Boolean
 )
 
@@ -43,14 +44,18 @@ class TelemetryProvider(private val context: Context) : SensorEventListener {
         val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
             status == BatteryManager.BATTERY_STATUS_FULL
 
-        val batteryTempTenths = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 240) ?: 240
+        val batteryTempTenths = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 260) ?: 260
         val batteryTempC = batteryTempTenths / 10f
 
         val ambient = lastAmbientTemp
+        // When no dedicated ambient sensor exists, offset device internal battery warmth (~4.5°C) for a realistic room estimate
+        val estimatedRoomC = ambient ?: (batteryTempC - 4.5f).coerceIn(10f, 40f)
+
         return DeviceTelemetry(
             batteryPercent = batteryPct,
             isCharging = isCharging,
-            temperatureCelsius = ambient ?: batteryTempC,
+            temperatureCelsius = estimatedRoomC,
+            batteryTempCelsius = batteryTempC,
             isAmbientSensor = ambient != null
         )
     }

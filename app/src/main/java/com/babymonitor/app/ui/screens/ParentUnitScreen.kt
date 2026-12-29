@@ -43,8 +43,10 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Cameraswitch
+import androidx.compose.material.icons.rounded.ChildCare
 import androidx.compose.material.icons.rounded.FlashlightOff
 import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
@@ -96,6 +98,9 @@ import androidx.core.content.ContextCompat
 import com.babymonitor.app.audio.AudioCaptureEngine
 import com.babymonitor.app.audio.AudioPlaybackEngine
 import com.babymonitor.app.model.AlertEvent
+import com.babymonitor.app.model.AlertType
+import com.babymonitor.app.model.AudioMonitorMode
+import com.babymonitor.app.model.CareLogEntry
 import com.babymonitor.app.model.LullabyType
 import com.babymonitor.app.model.MonitorCommand
 import com.babymonitor.app.model.NightVisionMode
@@ -104,7 +109,9 @@ import com.babymonitor.app.network.NetworkUtils
 import com.babymonitor.app.network.NsdDiscoveryManager
 import com.babymonitor.app.network.ParentMonitorClient
 import com.babymonitor.app.service.MonitorForegroundService
+import com.babymonitor.app.ui.components.ActivitySparkline
 import com.babymonitor.app.ui.components.AlertLogDialog
+import com.babymonitor.app.ui.components.CareLogDialog
 import com.babymonitor.app.ui.components.ControlActionTile
 import com.babymonitor.app.ui.components.LullabyPickerDialog
 import com.babymonitor.app.ui.components.MonitorSettingsDialog
@@ -114,7 +121,6 @@ import com.babymonitor.app.ui.components.TelemetryHudBar
 import com.babymonitor.app.ui.theme.MidnightBg
 import com.babymonitor.app.ui.theme.MidnightBorder
 import com.babymonitor.app.ui.theme.MidnightSurface
-import com.babymonitor.app.ui.theme.MidnightSurfaceVariant
 import com.babymonitor.app.ui.theme.MoonbeamAmber
 import com.babymonitor.app.ui.theme.SereneEmerald
 import com.babymonitor.app.ui.theme.SkyTeal
@@ -122,6 +128,7 @@ import com.babymonitor.app.ui.theme.SoftCoral
 import com.babymonitor.app.ui.theme.TextPrimary
 import com.babymonitor.app.ui.theme.TextSecondary
 import com.babymonitor.app.util.SnapshotHelper
+import java.util.Locale
 
 @Composable
 fun ParentUnitScreen(
@@ -133,20 +140,35 @@ fun ParentUnitScreen(
     var hostInput by remember { mutableStateOf(prefs.getString("last_host", "") ?: "") }
     var portInput by remember { mutableStateOf(prefs.getString("last_port", NetworkUtils.DEFAULT_STREAM_PORT.toString()) ?: NetworkUtils.DEFAULT_STREAM_PORT.toString()) }
     var pinInput by remember { mutableStateOf(prefs.getString("last_pin", "") ?: "") }
+    var useFahrenheit by remember { mutableStateOf(prefs.getBoolean("use_fahrenheit", false)) }
+    var autoSnapshotOnCry by remember { mutableStateOf(prefs.getBoolean("auto_snap_cry", false)) }
 
-    var audioMuted by remember { mutableStateOf(false) }
+    var audioMode by remember { mutableStateOf(AudioMonitorMode.ALWAYS_ON) }
+    var voxActiveNow by remember { mutableStateOf(false) }
+
     var showQrScanner by remember { mutableStateOf(false) }
     var showLullabyDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showAlertLog by remember { mutableStateOf(false) }
+    var showCareLog by remember { mutableStateOf(false) }
     var unreadAlerts by remember { mutableIntStateOf(0) }
     val alerts = remember { mutableStateListOf<AlertEvent>() }
+
+    // Persisted Care Log (Feeding, Diaper, Nap, Medicine)
+    val careEntries = remember {
+        mutableStateListOf<CareLogEntry>().apply {
+            addAll(CareLogEntry.listFromJson(prefs.getString("care_log_json", null)))
+        }
+    }
+
+    // 60-second rolling sound & motion trend history for the Activity Sparkline
+    val soundHistory = remember { mutableStateListOf<Float>() }
+    val motionHistory = remember { mutableStateListOf<Float>() }
 
     // Pinch-to-zoom & pan state
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
 
-    // Permissions for Talk-Back Mic, QR Camera, and Notifications
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { }
@@ -170,8 +192,15 @@ fun ParentUnitScreen(
     val nsdManager = remember { NsdDiscoveryManager(context) }
     val discoveredUnits by nsdManager.discoveredUnits.collectAsState()
 
-    val audioPlayback = remember { AudioPlaybackEngine() }
+    val audioPlayback = remember {
+        AudioPlaybackEngine(onActiveStateChanged = { active ->
+            ContextCompat.getMainExecutor(context).execute {
+                voxActiveNow = active
+            }
+        })
+    }
 
+    lateinit var clientRef: ParentMonitorClient
     val client = remember {
         ParentMonitorClient(
             onAudioReceived = { pcm ->
@@ -184,13 +213,20 @@ fun ParentUnitScreen(
                     unreadAlerts++
                     vibrateAlert(context)
                     MonitorForegroundService.postAlertNotification(context, alert)
+
+                    // Optional Auto-Snapshot on Cry Alert
+                    if (alert.type == AlertType.CRY && autoSnapshotOnCry) {
+                        clientRef.latestFrame.value?.let { frame ->
+                            SnapshotHelper.saveSnapshot(context, frame)
+                        }
+                    }
                 }
             }
-        )
+        ).also { clientRef = it }
     }
 
     val talkBackCapture = remember {
-        AudioCaptureEngine { pcmBytes, _ ->
+        AudioCaptureEngine { pcmBytes, _, _ ->
             client.sendTalkBackAudio(pcmBytes)
         }
     }
@@ -199,7 +235,17 @@ fun ParentUnitScreen(
     val latestFrame by client.latestFrame.collectAsState()
     val telemetry by client.telemetry.collectAsState()
 
-    // Start NSD discovery while disconnected
+    // Keep VOX threshold synced with Baby Unit sound sensitivity & update 60s sparkline
+    LaunchedEffect(telemetry) {
+        audioPlayback.voxThresholdDb = (telemetry.soundSensitivity.soundThresholdDb - 6f).coerceIn(38f, 65f)
+        if (connectionState is ConnectionState.Connected) {
+            soundHistory.add(telemetry.soundLevelDb)
+            motionHistory.add(telemetry.motionScore)
+            while (soundHistory.size > 60) soundHistory.removeAt(0)
+            while (motionHistory.size > 60) motionHistory.removeAt(0)
+        }
+    }
+
     DisposableEffect(Unit) {
         nsdManager.startDiscovery()
         audioPlayback.start()
@@ -212,7 +258,6 @@ fun ParentUnitScreen(
         }
     }
 
-    // Start foreground service while connected so alerts & background audio stay active
     LaunchedEffect(connectionState) {
         when (val st = connectionState) {
             is ConnectionState.Connected -> {
@@ -220,7 +265,7 @@ fun ParentUnitScreen(
                     context = context,
                     role = MonitorForegroundService.ROLE_PARENT,
                     title = "Monitoring ${telemetry.deviceName}",
-                    subtitle = "Connected to ${st.host} over Wi-Fi"
+                    subtitle = "Connected to ${st.host} • ${audioMode.label}"
                 )
             }
             is ConnectionState.Disconnected, is ConnectionState.AuthFailed -> {
@@ -242,6 +287,8 @@ fun ParentUnitScreen(
             .putString("last_port", port.toString())
             .putString("last_pin", cleanPin)
             .apply()
+        soundHistory.clear()
+        motionHistory.clear()
         client.connect(cleanHost, port, cleanPin)
     }
 
@@ -272,7 +319,6 @@ fun ParentUnitScreen(
 
             Spacer(Modifier.height(14.dp))
 
-            // Big Scan QR button
             Button(
                 onClick = {
                     val hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -313,7 +359,6 @@ fun ParentUnitScreen(
 
             Spacer(Modifier.height(22.dp))
 
-            // Auto-discovered units on Wi-Fi
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -348,11 +393,7 @@ fun ParentUnitScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = SkyTeal)
-                        Text(
-                            "Searching local Wi-Fi for Baby Units...",
-                            color = TextSecondary,
-                            fontSize = 13.sp
-                        )
+                        Text("Searching local Wi-Fi for Baby Units...", color = TextSecondary, fontSize = 13.sp)
                     }
                 }
             } else {
@@ -367,10 +408,7 @@ fun ParentUnitScreen(
                             },
                         shape = RoundedCornerShape(16.dp),
                         color = MidnightSurface,
-                        border = BorderStroke(
-                            1.dp,
-                            if (hostInput == unit.host) SereneEmerald else MidnightBorder
-                        )
+                        border = BorderStroke(1.dp, if (hostInput == unit.host) SereneEmerald else MidnightBorder)
                     ) {
                         Row(
                             modifier = Modifier.padding(14.dp),
@@ -395,7 +433,6 @@ fun ParentUnitScreen(
 
             Spacer(Modifier.height(20.dp))
 
-            // Manual Connection Form
             Text(
                 "PAIRING DETAILS",
                 color = TextSecondary,
@@ -474,7 +511,7 @@ fun ParentUnitScreen(
         }
     } else {
         // =====================================================================
-        // LIVE PARENT MONITOR VIEW
+        // LIVE PRO PARENT MONITOR VIEW
         // =====================================================================
         val talkInteractionSource = remember { MutableInteractionSource() }
         val isTalking by talkInteractionSource.collectIsPressedAsState()
@@ -484,14 +521,14 @@ fun ParentUnitScreen(
                 val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                     PackageManager.PERMISSION_GRANTED
                 if (hasMic) {
-                    audioPlayback.setMutedState(true)
+                    audioPlayback.temporaryDuckMuted = true
                     talkBackCapture.start()
                 } else {
                     permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
                 }
             } else {
                 talkBackCapture.stop()
-                audioPlayback.setMutedState(audioMuted)
+                audioPlayback.temporaryDuckMuted = false
             }
         }
 
@@ -500,7 +537,6 @@ fun ParentUnitScreen(
                 .fillMaxSize()
                 .background(Color.Black)
         ) {
-            // Live Video Feed with Pinch-to-Zoom & Pan
             val bmp = latestFrame
             if (bmp != null) {
                 Image(
@@ -560,7 +596,7 @@ fun ParentUnitScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -578,21 +614,20 @@ fun ParentUnitScreen(
                                 zoomScale = 1f
                                 panOffset = Offset.Zero
                             },
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(38.dp)
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Disconnect", tint = TextPrimary)
                         }
                     }
 
-                    // Live Status Badge
                     val isReconnecting = connectionState is ConnectionState.Reconnecting
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = if (isReconnecting) SoftCoral.copy(alpha = 0.9f) else Color(0xCC0B1120),
+                        color = if (isReconnecting) SoftCoral.copy(alpha = 0.92f) else Color(0xCC0B1120),
                         border = BorderStroke(1.dp, if (isReconnecting) SoftCoral else MidnightBorder)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
@@ -611,50 +646,70 @@ fun ParentUnitScreen(
                             Text(
                                 text = when {
                                     isReconnecting -> "RECONNECTING..."
-                                    zoomScale > 1.05f -> "${telemetry.deviceName} • ${String.format("%.1fx", zoomScale)}"
-                                    else -> "${telemetry.deviceName} • ${telemetry.nightVisionMode.shortLabel}"
+                                    zoomScale > 1.05f -> "${telemetry.nightVisionMode.shortLabel} • ${String.format(Locale.US, "%.1fx", zoomScale)} • ${telemetry.fps}fps"
+                                    else -> "${telemetry.deviceName} • ${telemetry.nightVisionMode.shortLabel} • ${telemetry.fps}fps"
                                 },
                                 color = if (isReconnecting) Color(0xFF2A050D) else TextPrimary,
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                     }
 
-                    // Alert Timeline Button with Badge
-                    Surface(
-                        shape = CircleShape,
-                        color = Color(0xAA0B1120),
-                        border = BorderStroke(1.dp, if (unreadAlerts > 0) SoftCoral else MidnightBorder)
-                    ) {
-                        IconButton(
-                            onClick = {
-                                unreadAlerts = 0
-                                showAlertLog = true
-                            },
-                            modifier = Modifier.size(40.dp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // Care Log Quick Button
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xAA0B1120),
+                            border = BorderStroke(1.dp, MidnightBorder)
                         ) {
-                            BadgedBox(
-                                badge = {
-                                    if (unreadAlerts > 0) {
-                                        Badge(containerColor = SoftCoral) {
-                                            Text(unreadAlerts.coerceAtMost(99).toString(), fontSize = 10.sp)
+                            IconButton(onClick = { showCareLog = true }, modifier = Modifier.size(38.dp)) {
+                                Icon(Icons.Rounded.ChildCare, contentDescription = "Care Log", tint = MoonbeamAmber)
+                            }
+                        }
+
+                        // Alert Timeline Button with Badge
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xAA0B1120),
+                            border = BorderStroke(1.dp, if (unreadAlerts > 0) SoftCoral else MidnightBorder)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    unreadAlerts = 0
+                                    showAlertLog = true
+                                },
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                BadgedBox(
+                                    badge = {
+                                        if (unreadAlerts > 0) {
+                                            Badge(containerColor = SoftCoral) {
+                                                Text(unreadAlerts.coerceAtMost(99).toString(), fontSize = 10.sp)
+                                            }
                                         }
                                     }
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.NotificationsActive,
+                                        contentDescription = "Alerts",
+                                        tint = if (unreadAlerts > 0) SoftCoral else TextPrimary
+                                    )
                                 }
-                            ) {
-                                Icon(
-                                    Icons.Rounded.NotificationsActive,
-                                    contentDescription = "Alerts",
-                                    tint = if (unreadAlerts > 0) SoftCoral else TextPrimary
-                                )
                             }
                         }
                     }
                 }
 
                 Spacer(Modifier.height(8.dp))
-                TelemetryHudBar(telemetry = telemetry)
+                TelemetryHudBar(
+                    telemetry = telemetry,
+                    useFahrenheit = useFahrenheit,
+                    onToggleTempUnit = {
+                        useFahrenheit = !useFahrenheit
+                        prefs.edit().putBoolean("use_fahrenheit", useFahrenheit).apply()
+                    }
+                )
 
                 if (connectionState is ConnectionState.Reconnecting) {
                     Spacer(Modifier.height(8.dp))
@@ -680,53 +735,89 @@ fun ParentUnitScreen(
                 }
             }
 
-            // Bottom Control Dock
+            // Bottom Pro Control Dock
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth(),
-                color = Color(0xE0090E1A),
+                color = Color(0xE2090E1A),
                 shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                 border = BorderStroke(1.dp, MidnightBorder)
             ) {
                 Column(
                     modifier = Modifier
                         .navigationBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
+                    if (soundHistory.size >= 3) {
+                        ActivitySparkline(
+                            soundHistory = soundHistory,
+                            motionHistory = motionHistory
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+
                     SoundLevelMeter(
                         levelDb = telemetry.soundLevelDb,
                         thresholdDb = telemetry.soundSensitivity.soundThresholdDb
                     )
 
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(9.dp))
 
-                    // Primary Row: Mute + Hold-to-Talk + Snapshot
+                    // Primary Row: Audio Mode (Always On / VOX Smart / Mute) + Hold-to-Talk + Snapshot
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedButton(
                             onClick = {
-                                audioMuted = !audioMuted
-                                audioPlayback.setMutedState(audioMuted)
+                                audioMode = audioMode.next()
+                                audioPlayback.setMonitorMode(audioMode)
+                                Toast.makeText(context, "Audio: ${audioMode.label} — ${audioMode.subtitle}", Toast.LENGTH_SHORT).show()
                             },
                             shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, if (audioMuted) SoftCoral else MidnightBorder),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = if (audioMuted) SoftCoral.copy(alpha = 0.16f) else MidnightSurface
+                            border = BorderStroke(
+                                1.dp,
+                                when (audioMode) {
+                                    AudioMonitorMode.MUTED -> SoftCoral
+                                    AudioMonitorMode.VOX -> if (voxActiveNow) SereneEmerald else MoonbeamAmber
+                                    AudioMonitorMode.ALWAYS_ON -> MidnightBorder
+                                }
                             ),
-                            modifier = Modifier.height(50.dp)
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = when (audioMode) {
+                                    AudioMonitorMode.MUTED -> SoftCoral.copy(alpha = 0.16f)
+                                    AudioMonitorMode.VOX -> MoonbeamAmber.copy(alpha = 0.16f)
+                                    AudioMonitorMode.ALWAYS_ON -> MidnightSurface
+                                }
+                            ),
+                            modifier = Modifier.height(48.dp)
                         ) {
                             Icon(
-                                if (audioMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                                contentDescription = "Audio",
-                                tint = if (audioMuted) SoftCoral else TextPrimary
+                                when (audioMode) {
+                                    AudioMonitorMode.ALWAYS_ON -> Icons.AutoMirrored.Rounded.VolumeUp
+                                    AudioMonitorMode.VOX -> Icons.Rounded.Hearing
+                                    AudioMonitorMode.MUTED -> Icons.AutoMirrored.Rounded.VolumeOff
+                                },
+                                contentDescription = audioMode.label,
+                                tint = when (audioMode) {
+                                    AudioMonitorMode.MUTED -> SoftCoral
+                                    AudioMonitorMode.VOX -> if (voxActiveNow) SereneEmerald else MoonbeamAmber
+                                    AudioMonitorMode.ALWAYS_ON -> TextPrimary
+                                }
                             )
+                            if (audioMode == AudioMonitorMode.VOX) {
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    "VOX",
+                                    color = if (voxActiveNow) SereneEmerald else MoonbeamAmber,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
                         }
 
-                        // Hold-to-Talk Button
                         Button(
                             onClick = { },
                             interactionSource = talkInteractionSource,
@@ -736,14 +827,10 @@ fun ParentUnitScreen(
                             ),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(50.dp)
+                                .height(48.dp)
                         ) {
-                            Icon(
-                                Icons.Rounded.Mic,
-                                contentDescription = null,
-                                tint = Color(0xFF061B2B)
-                            )
-                            Spacer(Modifier.width(8.dp))
+                            Icon(Icons.Rounded.Mic, contentDescription = null, tint = Color(0xFF061B2B))
+                            Spacer(Modifier.width(7.dp))
                             Text(
                                 text = if (isTalking) "Speaking to Baby..." else "Hold to Talk",
                                 color = Color(0xFF061B2B),
@@ -752,7 +839,6 @@ fun ParentUnitScreen(
                             )
                         }
 
-                        // Snapshot Button
                         OutlinedButton(
                             onClick = {
                                 val frame = latestFrame
@@ -771,18 +857,18 @@ fun ParentUnitScreen(
                             shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(1.dp, MidnightBorder),
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = MidnightSurface),
-                            modifier = Modifier.height(50.dp)
+                            modifier = Modifier.height(48.dp)
                         ) {
                             Icon(Icons.Rounded.CameraAlt, contentDescription = "Snapshot", tint = TextPrimary)
                         }
                     }
 
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(9.dp))
 
                     // Remote Nursery Controls Row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         ControlActionTile(
                             icon = Icons.Rounded.Bedtime,
@@ -828,7 +914,7 @@ fun ParentUnitScreen(
                         )
                         ControlActionTile(
                             icon = Icons.Rounded.Tune,
-                            label = "More",
+                            label = "Pro",
                             onClick = { showSettingsDialog = true },
                             modifier = Modifier.weight(1f)
                         )
@@ -855,11 +941,15 @@ fun ParentUnitScreen(
         LullabyPickerDialog(
             activeLullaby = telemetry.activeLullaby,
             volume = telemetry.lullabyVolume,
+            autoSootheOnCry = telemetry.autoSootheOnCry,
             onSelectLullaby = { type, mins ->
                 client.sendCommand(MonitorCommand(MonitorCommand.PLAY_LULLABY, value = type.name, intValue = mins))
             },
             onVolumeChange = { vol ->
                 client.sendCommand(MonitorCommand(MonitorCommand.SET_LULLABY_VOLUME, floatValue = vol))
+            },
+            onToggleAutoSoothe = { enabled ->
+                client.sendCommand(MonitorCommand(MonitorCommand.SET_AUTO_SOOTHE, enabled.toString()))
             },
             onDismiss = { showLullabyDialog = false }
         )
@@ -870,8 +960,11 @@ fun ParentUnitScreen(
             nightVisionMode = telemetry.nightVisionMode,
             autoNightVision = telemetry.autoNightVision,
             nightVisionGain = telemetry.nightVisionGain,
+            temporalDenoise = telemetry.temporalDenoise,
+            powerProfile = telemetry.powerProfile,
             soundSensitivity = telemetry.soundSensitivity,
             motionSensitivity = telemetry.motionSensitivity,
+            autoSnapshotOnCry = autoSnapshotOnCry,
             onNightVisionMode = { mode ->
                 client.sendCommand(MonitorCommand(MonitorCommand.SET_NIGHT_VISION, mode.name))
             },
@@ -881,13 +974,41 @@ fun ParentUnitScreen(
             onNightVisionGain = { gain ->
                 client.sendCommand(MonitorCommand(MonitorCommand.SET_NV_GAIN, floatValue = gain))
             },
+            onTemporalDenoise = { enabled ->
+                client.sendCommand(MonitorCommand(MonitorCommand.SET_TEMPORAL_DENOISE, enabled.toString()))
+            },
+            onPowerProfile = { prof ->
+                client.sendCommand(MonitorCommand(MonitorCommand.SET_POWER_PROFILE, prof.name))
+            },
             onSoundSensitivity = { sens ->
                 client.sendCommand(MonitorCommand(MonitorCommand.SET_SOUND_SENSITIVITY, sens.name))
             },
             onMotionSensitivity = { sens ->
                 client.sendCommand(MonitorCommand(MonitorCommand.SET_MOTION_SENSITIVITY, sens.name))
             },
+            onAutoSnapshotOnCry = { enabled ->
+                autoSnapshotOnCry = enabled
+                prefs.edit().putBoolean("auto_snap_cry", enabled).apply()
+            },
             onDismiss = { showSettingsDialog = false }
+        )
+    }
+
+    if (showCareLog) {
+        CareLogDialog(
+            entries = careEntries,
+            telemetry = telemetry,
+            onAddEntry = { type ->
+                careEntries.add(0, CareLogEntry(type = type))
+                while (careEntries.size > 50) careEntries.removeAt(careEntries.lastIndex)
+                prefs.edit().putString("care_log_json", CareLogEntry.listToJson(careEntries)).apply()
+                Toast.makeText(context, "Logged ${type.label}", Toast.LENGTH_SHORT).show()
+            },
+            onClear = {
+                careEntries.clear()
+                prefs.edit().remove("care_log_json").apply()
+            },
+            onDismiss = { showCareLog = false }
         )
     }
 
