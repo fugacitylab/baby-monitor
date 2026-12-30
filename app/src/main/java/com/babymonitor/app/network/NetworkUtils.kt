@@ -27,7 +27,6 @@ object NetworkUtils {
     fun getLocalIpv4Address(): String {
         return try {
             val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-            // Prefer wlan / wifi interfaces first
             val sorted = interfaces.sortedBy { iface ->
                 val name = iface.name.lowercase()
                 when {
@@ -51,20 +50,40 @@ object NetworkUtils {
         }
     }
 
-    fun buildPairingUri(host: String, streamPort: Int, pin: String, name: String): String {
-        return "babymonitor://$host:$streamPort?pin=$pin&name=${Uri.encode(name)}"
+    /**
+     * Unified QR URL that works seamlessly in BOTH:
+     * 1. Any phone's native Camera / Google Lens -> opens live Web Viewer directly & auto-authenticates
+     *    (with a cache-busting timestamp so Chrome never serves a stale Offline cached page!)
+     * 2. The native Parent Unit App's QR scanner -> extracts host, streamPort, pin, and name.
+     */
+    fun buildPairingUri(
+        host: String,
+        streamPort: Int,
+        webPort: Int,
+        pin: String,
+        name: String,
+        sessionToken: Long = System.currentTimeMillis()
+    ): String {
+        return "http://$host:$webPort/?pin=$pin&sp=$streamPort&name=${Uri.encode(name)}&t=$sessionToken"
     }
 
     fun parsePairingUri(raw: String): PairingInfo? {
         val trimmed = raw.trim()
-        if (!trimmed.startsWith("babymonitor://")) return null
         return try {
             val uri = Uri.parse(trimmed)
             val host = uri.host ?: return null
-            val port = if (uri.port > 0) uri.port else DEFAULT_STREAM_PORT
             val pin = uri.getQueryParameter("pin") ?: return null
             val name = uri.getQueryParameter("name") ?: "Baby Nursery"
-            PairingInfo(host = host, streamPort = port, pin = pin, name = name)
+            val streamPort = when {
+                trimmed.startsWith("babymonitor://") -> {
+                    if (uri.port > 0) uri.port else DEFAULT_STREAM_PORT
+                }
+                trimmed.startsWith("http://") || trimmed.startsWith("https://") -> {
+                    uri.getQueryParameter("sp")?.toIntOrNull() ?: DEFAULT_STREAM_PORT
+                }
+                else -> return null
+            }
+            PairingInfo(host = host, streamPort = streamPort, pin = pin, name = name)
         } catch (_: Exception) {
             null
         }

@@ -172,9 +172,19 @@ fun BabyUnitScreen(
         return
     }
 
-    // Core configuration & state
+    // Core configuration & state (persist PIN across restarts so Pixel PWA / bookmarks stay paired!)
     val deviceName = remember { NetworkUtils.getDeviceFriendlyName() }
-    val pairingPin = remember { NetworkUtils.generatePin() }
+    val pairingPin = remember {
+        val saved = prefs.getString("baby_pairing_pin", null)
+        if (!saved.isNullOrBlank() && saved.length == 6) {
+            saved
+        } else {
+            NetworkUtils.generatePin().also { newPin ->
+                prefs.edit().putString("baby_pairing_pin", newPin).apply()
+            }
+        }
+    }
+    val qrSessionToken = remember { System.currentTimeMillis() }
     var ipAddress by remember { mutableStateOf(NetworkUtils.getLocalIpv4Address()) }
     var useFahrenheit by remember { mutableStateOf(prefs.getBoolean("use_fahrenheit", false)) }
 
@@ -233,12 +243,14 @@ fun BabyUnitScreen(
     val telemetryProvider = remember { TelemetryProvider(context) }
     val nsdManager = remember { NsdDiscoveryManager(context) }
 
-    val qrBitmap = remember(ipAddress, pairingPin) {
+    val qrBitmap = remember(ipAddress, pairingPin, qrSessionToken) {
         val uri = NetworkUtils.buildPairingUri(
             host = ipAddress,
             streamPort = NetworkUtils.DEFAULT_STREAM_PORT,
+            webPort = NetworkUtils.DEFAULT_WEB_PORT,
             pin = pairingPin,
-            name = deviceName
+            name = deviceName,
+            sessionToken = qrSessionToken
         )
         NetworkUtils.generateQrBitmap(uri, 512)
     }
@@ -963,7 +975,8 @@ fun BabyUnitScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(Modifier.height(4.dp))
-                    Text("Tap anywhere to wake screen", color = Color(0xFF28344B), fontSize = 11.5.sp)
+                    Text("Keep open in Dim mode (don't lock with Power button)", color = Color(0xFF32435F), fontSize = 11.5.sp)
+                    Text("Tap anywhere to wake screen", color = Color(0xFF28344B), fontSize = 11.sp)
                 }
             }
         }

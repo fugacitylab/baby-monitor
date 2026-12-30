@@ -372,7 +372,7 @@ fun PairingQrDialog(
 
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Scan this QR code from the Parent Unit app, or enter the Pairing PIN.",
+                    "Scan with any phone Camera to open the live Web App directly (auto-login), or scan inside the Parent Unit app.",
                     color = TextSecondary,
                     fontSize = 13.sp,
                     textAlign = TextAlign.Center
